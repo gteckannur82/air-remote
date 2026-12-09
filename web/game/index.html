@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Air Highway</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hud" hidden>
+    <div class="hud-left">
+      <div class="stat"><span class="label">Score</span><span id="score" class="value">0</span></div>
+      <div class="stat small"><span class="label">Best</span><span id="best" class="value">0</span></div>
+      <div class="stat small"><span class="label">Distance</span><span id="dist" class="value">0 m</span></div>
+    </div>
+    <div class="hud-right">
+      <div class="speedo"><span id="speed" class="speed">0</span><span class="unit">km/h</span></div>
+      <div class="nitro"><span class="label">Nitro</span><div class="bar"><div id="nitro" class="fill"></div></div></div>
+    </div>
+    <div id="mult" class="mult" hidden>ONCOMING ×2</div>
+    <div id="popups" class="popups"></div>
+    <div id="inputHint" class="input-hint"></div>
+  </div>
+
+  <!-- Start -->
+  <section id="startScreen" class="overlay">
+    <div class="card">
+      <p class="kicker">Air Remote presents</p>
+      <h1>AIR HIGHWAY</h1>
+      <p class="lead">Weave through traffic. Drive in the oncoming lane for double points. Pass close for near-miss bonuses.</p>
+      <div class="controls">
+        <div>
+          <h3>With the Air Remote (phone)</h3>
+          <ul>
+            <li><b>Tilt keys</b> mode: tilt left/right to steer, forward to speed up, back to brake</li>
+            <li><b>Air mouse</b> mode: point where to drive · tap L for nitro</li>
+            <li><b>Gamepad</b> mode: D-pad to drive · A = nitro · B = brake · Start = go · Select = pause</li>
+            <li>Button <b>Space</b> = nitro · <b>Enter</b> = start · <b>Esc</b> = pause</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Keyboard</h3>
+          <ul>
+            <li>← → / A D steer · ↑ / W faster · ↓ / S brake</li>
+            <li>Space nitro · Enter start · Esc pause · M mute</li>
+          </ul>
+        </div>
+      </div>
+      <button id="startBtn" class="btn">Press Enter or Space to start</button>
+      <p class="tip">Tip: open the Air Remote extension on this tab, press <b>Start remote</b> and scan the QR code with your phone.</p>
+    </div>
+  </section>
+
+  <!-- Pause -->
+  <section id="pauseScreen" class="overlay" hidden>
+    <div class="card small">
+      <h2>Paused</h2>
+      <p>Press <b>Esc</b> or <b>Enter</b> to continue.</p>
+    </div>
+  </section>
+
+  <!-- Game over -->
+  <section id="overScreen" class="overlay" hidden>
+    <div class="card small">
+      <p class="kicker">Crashed</p>
+      <h2 id="overScore">0</h2>
+      <p id="overDetail" class="lead"></p>
+      <p id="overBest" class="best-line"></p>
+      <button id="againBtn" class="btn">Press Enter to drive again</button>
+    </div>
+  </section>
+
+  <div id="loading" class="loading">Loading highway…</div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

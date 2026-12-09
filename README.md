@@ -36,6 +36,18 @@ The test page at `/test` on the phone site (`https://air-remote-gamma.vercel.app
 ### About the "Air Remote started debugging this browser" bar
 The extension sends input through Chrome's debugger API, so pages and games receive **real (trusted)** keyboard and mouse events. Chrome shows that bar while the phone is connected. It goes away when the phone disconnects or you press Stop. If you click *Cancel* on the bar, the extension switches to a limited mode using simulated events, which some games ignore. Chrome's own pages (`chrome://…`, the Web Store) can't be controlled, but the bottom-bar buttons still work there.
 
+## Demo game: Air Highway
+
+A three.js traffic-weaving racer built from the PolyCar highway scene in Blender (`web/game/assets/highway.glb`, exported from `Untitled.blend`). Play it at https://air-remote-gamma.vercel.app/game/, then start the remote on that tab.
+
+| Phone mode | Controls |
+|---|---|
+| Tilt keys | Tilt left/right to steer, forward to speed up, back to brake; Space button = nitro, Enter = start |
+| Air mouse | Point where to drive; L = nitro |
+| Gamepad | D-pad drives; A = nitro, B = brake, Start = start, Select = pause |
+
+Keyboard also works: arrows or WASD, Space, Enter, Esc, M to mute. Driving in the oncoming lane doubles your points; near misses give a bonus and refill nitro.
+
 ## Run locally
 
 ```bash
