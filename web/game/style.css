@@ -73,3 +73,36 @@ h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .1em; text-transform: upp
   .stat .value { font-size: 26px; }
   .bar { width: 120px; }
 }
+
+/* direct phone connection */
+.start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.btn.ghost { background: rgba(255,255,255,.08); color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+.btn.ghost:hover { background: rgba(255,255,255,.14); }
+.connect { z-index: 5; }
+.connect-title { font-size: 34px; }
+.qr { width: 220px; height: 220px; margin: 6px auto 14px; padding: 12px; background: #fff; border-radius: 14px; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.code-line { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.code-line a { color: var(--nitro); }
+.room-code { display: inline-block; font-size: 22px; font-weight: 700; letter-spacing: .18em; color: var(--ink); vertical-align: -2px; }
+.connect-status { margin: 0 0 4px; font-weight: 700; color: var(--gold); min-height: 1.4em; }
+.connect-status.ok { color: #6ee7a0; }
+.connect-status.err { color: var(--hot); }
+.connect-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.connect-actions .btn { font-size: 15px; padding: 12px; }
+.phone-pill {
+  position: fixed; top: 16px; right: 20px; z-index: 4; font: 700 13px var(--font); color: var(--ink); cursor: pointer;
+  padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.phone-pill[hidden] { display: none; }
+.phone-pill.direct { border-color: rgba(110,231,160,.6); }
+.phone-pill.relay { border-color: rgba(76,194,255,.6); }
+.phone-pill.wait { color: var(--gold); }
+.phone-pill.err { color: var(--hot); }
+.remote-cursor {
+  position: fixed; left: -9px; top: 62%; width: 18px; height: 18px; border-radius: 50%; pointer-events: none; z-index: 3;
+  background: var(--nitro); border: 3px solid #fff; box-shadow: 0 0 14px var(--nitro); opacity: 0; transition: opacity .2s;
+}
+.remote-cursor.on { opacity: .9; }
+@media (max-width: 640px) { .start-actions, .connect-actions { grid-template-columns: 1fr; } }

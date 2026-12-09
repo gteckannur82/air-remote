@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createRemoteHost } from './remote.js';
 
 // ------------------------------------------------------------------ tuning
 const ROAD_TILE = 90;          // Road mesh spans x -30..60 in the Blender scene
@@ -54,27 +55,41 @@ const ui = {
   hud: $('hud'), score: $('score'), best: $('best'), dist: $('dist'), speed: $('speed'), nitro: $('nitro'), mult: $('mult'),
   popups: $('popups'), hint: $('inputHint'), start: $('startScreen'), pause: $('pauseScreen'), over: $('overScreen'),
   overScore: $('overScore'), overDetail: $('overDetail'), overBest: $('overBest'), loading: $('loading'),
+  connect: $('connectScreen'), qr: $('qr'), roomCode: $('roomCode'), phoneLink: $('phoneLink'), connectStatus: $('connectStatus'),
+  connectBtn: $('connectBtn'), phonePill: $('hudPhone'),
 };
 let best = 0;
 try { best = Number(localStorage.getItem('airhighway.best')) || 0; } catch (_) { /* storage blocked */ }
 ui.best.textContent = best.toLocaleString();
 
 // ------------------------------------------------------------------ input
-const keys = new Set();
+const keys = new Set();        // keyboard (and the extension, which sends real key events)
+const remoteKeys = new Set();  // phone connected directly to this page
 const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ']);
-const input = { mouseX: 0.5, lastMouse: -1e9, lastSteerKey: -1e9, mouseNitro: false };
+const input = { mouseX: 0.5, lastMouse: -1e9, lastSteerKey: -1e9, mouseNitro: false, remoteNitro: false, remoteX: innerWidth / 2 };
+
+function keyDown(code, set) {
+  if (set.has(code)) return;
+  set.add(code);
+  if (code === 'ArrowLeft' || code === 'ArrowRight' || code === 'KeyA' || code === 'KeyD') input.lastSteerKey = performance.now();
+  if (connectOpen() && (code === 'Enter' || code === 'Space' || code === 'Escape')) { closeConnect(); return; }
+  if (code === 'Enter' || (code === 'Space' && state.mode !== 'play')) onConfirm();
+  else if (code === 'Escape' || code === 'KeyP') togglePause();
+  else if (code === 'KeyM') audio.toggleMute();
+}
 
 addEventListener('keydown', (e) => {
+  if (e.target && e.target.tagName === 'INPUT') return;
   if (GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.repeat) return;
-  keys.add(e.code);
-  if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD') input.lastSteerKey = performance.now();
-  if (e.code === 'Enter' || (e.code === 'Space' && state.mode !== 'play')) onConfirm();
-  else if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
-  else if (e.code === 'KeyM') audio.toggleMute();
+  keyDown(e.code, keys);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); input.mouseNitro = false; if (state.mode === 'play') togglePause(); });
+addEventListener('blur', () => {
+  keys.clear(); input.mouseNitro = false;
+  // With a phone linked directly, the PC window doesn't need focus, so keep playing.
+  if (state.mode === 'play' && !phoneLinked()) togglePause();
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden && state.mode === 'play') togglePause(); });
 
 addEventListener('mousemove', (e) => {
@@ -82,16 +97,108 @@ addEventListener('mousemove', (e) => {
   input.lastMouse = performance.now();
 });
 addEventListener('mousedown', (e) => {
-  if (e.target.closest && e.target.closest('button')) return;
+  if (e.target.closest && e.target.closest('button, .connect-card')) return;
   if (state.mode === 'play' && e.button === 0) input.mouseNitro = true;
-  else if (state.mode !== 'play' && e.button === 0) onConfirm();
+  else if (state.mode !== 'play' && e.button === 0 && !connectOpen()) onConfirm();
 });
 addEventListener('mouseup', () => { input.mouseNitro = false; });
+
+// ------------------------------------------------------------------ phone connected directly (no extension)
+const cfg = window.AIR_REMOTE_CONFIG || {};
+const params = new URLSearchParams(location.search);
+const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const RELAY_URL = params.get('relay') || cfg.RELAY_URL || 'https://air-remote-relay.gteckannur82.workers.dev';
+const PHONE_URL = (params.get('phone') || (isLocal ? 'https://air-remote-gamma.vercel.app' : location.origin)).replace(/\/$/, '') + '/';
+const remoteCursor = $('remoteCursor');
+
+function onRemoteInput(m) {
+  const now = performance.now();
+  switch (m.t) {
+    case 'key':
+      if (typeof m.k !== 'string') return;
+      if (m.s === 'down') keyDown(m.k, remoteKeys); else remoteKeys.delete(m.k);
+      break;
+    case 'press':
+      if (typeof m.k !== 'string') return;
+      keyDown(m.k, remoteKeys); remoteKeys.delete(m.k);
+      break;
+    case 'move': {
+      input.remoteX = Math.min(innerWidth, Math.max(0, input.remoteX + (Number(m.dx) || 0)));
+      input.mouseX = input.remoteX / innerWidth;
+      input.lastMouse = now;
+      remoteCursor.style.transform = `translateX(${input.remoteX}px)`;
+      remoteCursor.classList.add('on');
+      break;
+    }
+    case 'click':
+      if (m.b === 'right') return;
+      if (m.s === 'down') {
+        if (state.mode === 'play') input.remoteNitro = true;
+        else if (connectOpen()) closeConnect();
+        else onConfirm();
+      } else input.remoteNitro = false;
+      break;
+  }
+}
+function releaseRemote() { remoteKeys.clear(); input.remoteNitro = false; remoteCursor.classList.remove('on'); }
+
+const phoneHost = createRemoteHost({
+  relayUrl: RELAY_URL,
+  title: 'Air Highway',
+  onInput: onRemoteInput,
+  onState: renderPhone,
+});
+let wasLinked = false;
+function phoneLinked() { const s = phoneHost.state; return s.active && s.phone; }
+
+function renderPhone(s) {
+  const linked = s.active && s.phone;
+  if (!linked) releaseRemote();
+  // pill in the corner
+  ui.phonePill.hidden = !s.active;
+  ui.phonePill.className = 'phone-pill ' + (linked ? s.link : s.error ? 'err' : 'wait');
+  ui.phonePill.textContent = linked ? (s.link === 'direct' ? '📱 Phone · ⚡ direct' : '📱 Phone · ☁ relay')
+    : s.error ? '📱 Relay unreachable' : `📱 Waiting for phone · ${s.room || ''}`;
+  // connect dialog
+  if (s.room) {
+    const url = `${PHONE_URL}?room=${s.room}`;
+    if (ui.qr.dataset.url !== url) {
+      ui.qr.dataset.url = url;
+      const q = window.qrcode(0, 'M'); q.addData(url); q.make();
+      ui.qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      ui.roomCode.textContent = s.room;
+      ui.phoneLink.textContent = PHONE_URL.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      ui.phoneLink.href = url;
+    }
+  }
+  ui.connectStatus.className = 'connect-status ' + (linked ? 'ok' : s.error ? 'err' : '');
+  ui.connectStatus.textContent = linked
+    ? (s.link === 'direct' ? 'Phone connected directly ⚡' : 'Phone connected via relay ☁')
+    : s.error || (s.joined ? 'Waiting for your phone…' : 'Connecting to the relay…');
+  ui.connectBtn.textContent = s.active ? (linked ? '📱 Phone connected' : '📱 Show phone QR code') : '📱 Connect phone (no extension)';
+  if (linked && !wasLinked) { popup('PHONE CONNECTED', 'hot'); setTimeout(() => { if (phoneLinked()) closeConnect(); }, 1200); }
+  wasLinked = linked;
+}
+
+function connectOpen() { return !ui.connect.hidden; }
+function openConnect() {
+  audio.ensure();
+  phoneHost.start();
+  ui.connect.hidden = false;
+  if (state.mode === 'play') togglePause();
+}
+function closeConnect() { ui.connect.hidden = true; }
+$('connectBtn').addEventListener('click', openConnect);
+$('hudPhone').addEventListener('click', openConnect);
+$('connectClose').addEventListener('click', closeConnect);
+$('connectStop').addEventListener('click', () => { phoneHost.stop(); closeConnect(); });
+// After a reload, keep hosting the same room so the phone reconnects on its own.
+if (phoneHost.wasActive()) phoneHost.start();
 addEventListener('contextmenu', (e) => e.preventDefault());
 $('startBtn').addEventListener('click', onConfirm);
 $('againBtn').addEventListener('click', onConfirm);
 
-const held = (...codes) => codes.some((c) => keys.has(c));
+const held = (...codes) => codes.some((c) => keys.has(c) || remoteKeys.has(c));
 
 // ------------------------------------------------------------------ audio (tiny synth, no files)
 const audio = (() => {
@@ -386,7 +493,7 @@ function update(dt) {
 
   // --- speed: cruise by default, ↑ faster, ↓ brake, Space/click nitro
   const cruise = 24 + Math.min(14, state.distance / 450);
-  const wantNitro = (held('Space') || input.mouseNitro) && state.nitro > 0.02;
+  const wantNitro = (held('Space') || input.mouseNitro || input.remoteNitro) && state.nitro > 0.02;
   if (wantNitro && !state.nitroOn) audio.nitroOn();
   state.nitroOn = wantNitro;
   let target = cruise, accel = 10;
@@ -530,6 +637,7 @@ function updateHud(dt) {
   ui.nitro.style.width = `${Math.round(state.nitro * 100)}%`;
   ui.nitro.classList.toggle('active', state.nitroOn);
   ui.mult.hidden = !(state.z < 0 && state.speed > 20 && state.mode === 'play');
+  if (performance.now() - input.lastMouse > 1500) remoteCursor.classList.remove('on');
   ui.hint.textContent = state.inputMode === 'mouse' ? 'Steering: pointer (air mouse)' : 'Steering: keys / tilt';
 }
 
@@ -552,7 +660,7 @@ function frame(now) {
 }
 
 // For automated tests.
-window.__airHighway = { state, world, keys };
+window.__airHighway = { state, world, keys, remoteKeys, phoneHost };
 
 loadWorld().then(() => {
   ui.loading.hidden = true;

@@ -38,7 +38,10 @@ The extension sends input through Chrome's debugger API, so pages and games rece
 
 ## Demo game: Air Highway
 
-A three.js traffic-weaving racer built from the PolyCar highway scene in Blender (`web/game/assets/highway.glb`, exported from `Untitled.blend`). Play it at https://air-remote-gamma.vercel.app/game/, then start the remote on that tab.
+A three.js traffic-weaving racer built from the PolyCar highway scene in Blender (`web/game/assets/highway.glb`, exported from `Untitled.blend`). Play it at https://air-remote-gamma.vercel.app/game/. Two ways to connect the phone:
+
+- **No extension:** press **📱 Connect phone** on the game's start screen and scan the QR code. The game page itself joins the relay as the host and talks to the phone over the same direct WebRTC link (`web/game/remote.js`), so it works in any browser that can run the game, including someone else's computer.
+- **With the extension:** press **Start remote** in the extension popup on the game tab.
 
 | Phone mode | Controls |
 |---|---|
