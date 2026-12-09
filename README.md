@@ -3,14 +3,22 @@
 Use your phone as a gyro **air remote** for Chrome: point-and-tilt air mouse, tilt-to-keys for games, and an on-screen gamepad, all controlling the active browser tab.
 
 ```
-Phone (web page on Vercel) ──socket.io──▶ Relay (Node on Render) ──socket.io──▶ Chrome extension ──▶ active tab
+            ┌──────── direct WebRTC data channel (same Wi-Fi: ~5–20 ms) ────────┐
+Phone page ─┤                                                                    ├─▶ Chrome extension ─▶ active tab
+ (Vercel)   └─ WebSocket ─▶ Relay (Cloudflare Worker + Durable Object) ─▶ WebSocket ─┘
+                            pairing · WebRTC signaling · fallback (~75 ms)
 ```
 
 | Part | Folder | Hosted on |
 |---|---|---|
 | Phone controller (HTML/JS) | `web/` | Vercel — https://air-remote-gamma.vercel.app |
-| Relay (Node + Express + Socket.IO) | `server/` | Render — https://air-remote-relay.onrender.com (Vercel can't keep WebSockets open) |
-| Receiver (Chrome MV3 extension) | `extension/` | Loaded unpacked in your Chrome |
+| Relay (Worker + SQLite Durable Object, hibernating WebSockets) | `relay-cf/` | Cloudflare — https://air-remote-relay.gteckannur82.workers.dev |
+| Receiver (Chrome MV3 extension; network runs in an offscreen document) | `extension/` | Loaded unpacked in your Chrome |
+
+### Latency
+The phone first opens a **direct peer-to-peer link** (WebRTC) to the extension. Pointer moves use an unordered, no-retransmit channel, so a lost packet never delays newer ones; keys, clicks and text use a reliable channel. If the direct link can't be made (different networks, strict NAT), input goes through the Cloudflare relay instead. The phone's header shows the path and round trip, e.g. **⚡ Direct · 6 ms** or **☁ Relay · 75 ms**.
+
+Free-plan note: Cloudflare counts relayed phone messages (20 messages = 1 request; 100,000 requests a day), which is roughly 9 hours of continuous gyro streaming a day **through the relay**. Direct-link traffic doesn't count.
 
 ## Use it
 
@@ -31,25 +39,24 @@ The extension sends input through Chrome's debugger API, so pages and games rece
 ## Run locally
 
 ```bash
-npm install            # dev deps for vendoring
-npm run vendor         # copies socket.io-client + qrcode into web/vendor and extension/lib
-cd server && npm install && node index.js      # relay on :3000
-npx http-server web -p 8080 -c-1               # phone page on :8080
+npm install && npm run vendor                  # copies qrcode-generator into extension/lib
+cd relay-cf && npm install && npx wrangler dev --port 8787 --ip 0.0.0.0   # relay on :8787
+npx http-server web -p 8080 -c-1               # phone page on :8080 (uses the relay on :8787 automatically)
 ```
 
-In the extension popup, open **Server settings** and set the relay to `http://localhost:3000` and the phone page to `http://<your-PC-LAN-IP>:8080`. Phones only give motion sensors to HTTPS pages (iOS especially), so for gyro testing use the deployed Vercel URL, or tunnel the phone page over HTTPS.
+In the extension popup, open **Server settings** and set the relay to `http://localhost:8787` and the phone page to `http://<your-PC-LAN-IP>:8080`. Phones only give motion sensors to HTTPS pages (iOS especially), so for gyro testing use the deployed Vercel URL, or tunnel the phone page over HTTPS.
 
 ## Deploy
 
-**Relay → Render:** web service, root directory `server`, build `npm install`, start `node index.js`, health check `/health`. Optional env var `ALLOWED_ORIGINS=https://<your-app>.vercel.app`. The free plan sleeps after ~15 min idle; the popup shows *Waking server…* while it starts (up to ~50 s).
+**Relay → Cloudflare:** `cd relay-cf && npx wrangler deploy` (after `npx wrangler login`). `ALLOWED_ORIGINS` in `relay-cf/wrangler.jsonc` lists the phone-page origins allowed to join rooms.
 
-**Phone page → Vercel:** project root directory `web`, no build step. Set `RELAY_URL` in `web/config.js` to your Render URL.
+**Phone page → Vercel:** project root directory `web`, no build step; deploys on every push to `main`. `RELAY_URL` is in `web/config.js`.
 
-**Extension:** set `RELAY_URL` and `REMOTE_URL` in `extension/config.js`, or set them in the popup's **Server settings** without editing files.
+**Extension:** `RELAY_URL` and `REMOTE_URL` are in `extension/config.js`, or set them in the popup's **Server settings** without editing files. After pulling changes, press the reload button on the extension in `chrome://extensions`.
 
 ## Protocol
 
-Phone → relay → extension, event `in`:
+Phone → extension input messages, sent over the direct `fast`/`ctl` data channels, or wrapped as `{type:'in', m}` through the relay:
 
 | Message | Meaning |
 |---|---|
@@ -61,4 +68,4 @@ Phone → relay → extension, event `in`:
 | `{t:'text', v}` | insert text |
 | `{t:'act', a:'back'\|'forward'\|'reload'\|'prevTab'\|'nextTab'\|'fullscreen'}` | browser action |
 
-Rooms: the extension emits `host:create` (gets a 6-char code), the phone emits `remote:join {room}`. One phone per room, and input only ever goes to that room's extension.
+Rooms: both sides open `wss://<relay>/ws?room=CODE&role=host|remote&id=<client id>`. The extension picks the 6-character code. The relay keeps one Durable Object per code and allows one extension and one phone per room (the same client reconnecting replaces its old socket). It forwards WebRTC offers, answers and ICE candidates as `{type:'signal'}`. Input only ever goes to that room's extension.

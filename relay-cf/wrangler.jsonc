@@ -8,5 +8,7 @@
   },
   // The Workers Free plan only supports SQLite-backed Durable Objects.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Phones may only connect from these pages (localhost is always allowed for development).
+  "vars": { "ALLOWED_ORIGINS": "https://air-remote-gamma.vercel.app" },
   "observability": { "enabled": true }
 }
