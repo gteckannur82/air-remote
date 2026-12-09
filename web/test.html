@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Air Remote Test</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <style>
+    :root { --bg:#0d1117; --panel:#161b22; --line:#2b3440; --text:#e6edf3; --muted:#8b98a7; --accent:#4cc2ff; --ok:#3fd07a; --bad:#ff5d5d; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, "Segoe UI", sans-serif; display: grid; grid-template-columns: 1fr 320px; height: 100vh; }
+    canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    aside { border-left: 1px solid var(--line); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+    h1 { font-size: 18px; margin: 0; }
+    p { margin: 0; color: var(--muted); font-size: 13px; }
+    .keys { display: flex; flex-wrap: wrap; gap: 6px; min-height: 34px; }
+    .k { padding: 5px 10px; border-radius: 8px; background: var(--accent); color: #001018; font-weight: 700; font-size: 13px; }
+    .stat { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px; }
+    .stat b { color: var(--muted); font-weight: 500; }
+    .trusted { color: var(--ok); } .untrusted { color: var(--bad); }
+    ol { margin: 0; padding-left: 18px; font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); max-height: 260px; overflow: auto; }
+    input { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    button { padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+    @media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } aside { border-left: 0; border-top: 1px solid var(--line); } }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <aside>
+    <h1>Air Remote test pad</h1>
+    <p>Arrows/WASD fly the ship, Space fires. Click the targets with the air mouse. Events marked <span class="trusted">trusted</span> came through the full (debugger) path.</p>
+    <div class="keys" id="keys"></div>
+    <div class="stat">
+      <b>Mouse</b><span id="mouse">–</span>
+      <b>Last key</b><span id="lastKey">–</span>
+      <b>Score</b><span id="score">0</span>
+    </div>
+    <input id="text" placeholder="Click here, then use the phone keyboard" />
+    <button id="btn">Click me (<span id="clicks">0</span>)</button>
+    <ol id="log" reversed></ol>
+    <div style="flex:none;height:900px;border-top:1px dashed var(--line);padding-top:8px;color:var(--muted);font-size:12px">Scroll area — use the scroll strip or two-finger drag.</div>
+  </aside>
+<script>
+(() => {
+  const c = document.getElementById('c'), ctx = c.getContext('2d');
+  const held = new Set();
+  const ship = { x: 200, y: 200, vx: 0, vy: 0 };
+  const shots = [];
+  let targets = [];
+  let score = 0;
+  const logEl = document.getElementById('log');
+  function log(text, ev) {
+    const li = document.createElement('li');
+    li.innerHTML = `${text} <span class="${ev.isTrusted ? 'trusted' : 'untrusted'}">${ev.isTrusted ? 'trusted' : 'synthetic'}</span>`;
+    logEl.prepend(li);
+    while (logEl.children.length > 60) logEl.lastChild.remove();
+  }
+  function size() { c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio; ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); }
+  addEventListener('resize', size); size();
+  function spawn() { while (targets.length < 4) targets.push({ x: 40 + Math.random() * (c.clientWidth - 80), y: 40 + Math.random() * (c.clientHeight - 80), r: 22 }); }
+  spawn();
+
+  const keysEl = document.getElementById('keys');
+  function showKeys() { keysEl.innerHTML = [...held].map((k) => `<span class="k">${k === ' ' ? 'Space' : k}</span>`).join(''); }
+  addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (!held.has(e.code)) log(`keydown ${e.code} (keyCode ${e.keyCode})`, e);
+    held.add(e.code); showKeys();
+    document.getElementById('lastKey').textContent = e.code;
+    if (e.code === 'Space') { shots.push({ x: ship.x, y: ship.y, vx: 0, vy: -9 }); e.preventDefault(); }
+    if (e.code.startsWith('Arrow')) e.preventDefault();
+  });
+  addEventListener('keyup', (e) => { held.delete(e.code); showKeys(); if (e.target.tagName !== 'INPUT') log(`keyup ${e.code}`, e); });
+  addEventListener('blur', () => { held.clear(); showKeys(); });
+
+  let mx = -100, my = -100;
+  c.addEventListener('mousemove', (e) => { mx = e.offsetX; my = e.offsetY; document.getElementById('mouse').textContent = `${Math.round(e.clientX)}, ${Math.round(e.clientY)} ${e.isTrusted ? '✓' : '(synthetic)'}`; });
+  c.addEventListener('mousedown', (e) => {
+    log(`mousedown button ${e.button}`, e);
+    const hit = targets.findIndex((t) => Math.hypot(t.x - e.offsetX, t.y - e.offsetY) < t.r);
+    if (hit >= 0) { targets.splice(hit, 1); score++; document.getElementById('score').textContent = score; spawn(); }
+  });
+  c.addEventListener('contextmenu', (e) => { e.preventDefault(); log('right click', e); });
+  let clicks = 0;
+  document.getElementById('btn').addEventListener('click', (e) => { document.getElementById('clicks').textContent = ++clicks; log('button click', e); });
+
+  function frame() {
+    const up = held.has('ArrowUp') || held.has('KeyW'), down = held.has('ArrowDown') || held.has('KeyS');
+    const left = held.has('ArrowLeft') || held.has('KeyA'), right = held.has('ArrowRight') || held.has('KeyD');
+    ship.vx = (ship.vx + (right - left) * 0.6) * 0.9;
+    ship.vy = (ship.vy + (down - up) * 0.6) * 0.9;
+    ship.x = Math.max(16, Math.min(c.clientWidth - 16, ship.x + ship.vx));
+    ship.y = Math.max(16, Math.min(c.clientHeight - 16, ship.y + ship.vy));
+    for (const s of shots) { s.y += s.vy; for (let i = targets.length - 1; i >= 0; i--) if (Math.hypot(targets[i].x - s.x, targets[i].y - s.y) < targets[i].r) { targets.splice(i, 1); s.y = -99; score++; document.getElementById('score').textContent = score; } }
+    for (let i = shots.length - 1; i >= 0; i--) if (shots[i].y < -20) shots.splice(i, 1);
+    spawn();
+
+    ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, c.clientWidth, c.clientHeight);
+    ctx.strokeStyle = 'rgba(255,255,255,.04)';
+    for (let x = 0; x < c.clientWidth; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.clientHeight); ctx.stroke(); }
+    for (let y = 0; y < c.clientHeight; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.clientWidth, y); ctx.stroke(); }
+    for (const t of targets) { ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, 7); ctx.fillStyle = 'rgba(255,93,93,.2)'; ctx.fill(); ctx.strokeStyle = '#ff5d5d'; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.fillStyle = '#f2d24b'; for (const s of shots) ctx.fillRect(s.x - 2, s.y - 8, 4, 12);
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.vx * 0.05);
+    ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(12, 14); ctx.lineTo(0, 8); ctx.lineTo(-12, 14); ctx.closePath();
+    ctx.fillStyle = '#4cc2ff'; ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.arc(mx, my, 6, 0, 7); ctx.strokeStyle = '#3fd07a'; ctx.stroke();
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Air Remote</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Pairing / start screen -->
+  <section id="start" class="screen active">
+    <div class="start-inner">
+      <img src="icon.svg" alt="" class="logo" width="72" height="72" />
+      <h1>Air Remote</h1>
+      <p class="sub">Tilt your phone to control your browser.</p>
+      <label class="code-label" for="roomInput">Room code</label>
+      <input id="roomInput" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123" inputmode="text" />
+      <button id="startBtn" class="btn primary big">Connect</button>
+      <p id="startMsg" class="msg" role="status"></p>
+      <p class="hint">Open the Air Remote extension in Chrome on your computer, press <b>Start remote</b>, then scan its QR code or type the code here.</p>
+    </div>
+  </section>
+
+  <!-- Controller -->
+  <section id="ctrl" class="screen">
+    <header class="top">
+      <div class="status">
+        <span id="dot" class="dot"></span>
+        <span id="tabTitle" class="tab-title">Connecting…</span>
+      </div>
+      <button id="gearBtn" class="icon-btn" aria-label="Settings">⚙</button>
+    </header>
+
+    <nav class="modes" role="tablist">
+      <button class="mode active" data-mode="mouse" role="tab">Air mouse</button>
+      <button class="mode" data-mode="tilt" role="tab">Tilt keys</button>
+      <button class="mode" data-mode="pad" role="tab">Gamepad</button>
+    </nav>
+
+    <main class="panels">
+      <!-- Air mouse -->
+      <div class="panel active" data-panel="mouse">
+        <div id="pad" class="trackpad">
+          <span class="trackpad-hint">Point &amp; tilt to move · drag here as a touchpad · tap to click</span>
+        </div>
+        <div class="row">
+          <button id="airToggle" class="btn toggle on" aria-pressed="true">Gyro on</button>
+          <button id="clutchBtn" class="btn">Hold to pause</button>
+        </div>
+        <div class="row clicks">
+          <button class="btn click" data-btn="left">L</button>
+          <div id="scrollStrip" class="scroll-strip" aria-label="Scroll strip"><span>⇕<br/>scroll</span></div>
+          <button class="btn click" data-btn="right">R</button>
+        </div>
+      </div>
+
+      <!-- Tilt to keys -->
+      <div class="panel" data-panel="tilt">
+        <div class="tilt-view">
+          <div id="tiltBall" class="tilt-ball"></div>
+          <span class="tk up" data-dir="up">▲</span>
+          <span class="tk down" data-dir="down">▼</span>
+          <span class="tk left" data-dir="left">◀</span>
+          <span class="tk right" data-dir="right">▶</span>
+        </div>
+        <div class="row">
+          <button id="calibrateBtn" class="btn">Calibrate</button>
+          <button id="tiltToggle" class="btn toggle on" aria-pressed="true">Tilt on</button>
+        </div>
+        <div class="row">
+          <button class="btn hold" data-key-slot="tiltA">Space</button>
+          <button class="btn hold" data-key-slot="tiltB">Enter</button>
+        </div>
+      </div>
+
+      <!-- Gamepad -->
+      <div class="panel" data-panel="pad">
+        <div class="gamepad">
+          <div id="dpad" class="dpad">
+            <span class="d up">▲</span><span class="d left">◀</span><span class="d right">▶</span><span class="d down">▼</span>
+          </div>
+          <div class="face">
+            <button class="fb y hold" data-key-slot="padY">Y</button>
+            <button class="fb x hold" data-key-slot="padX">X</button>
+            <button class="fb b hold" data-key-slot="padB">B</button>
+            <button class="fb a hold" data-key-slot="padA">A</button>
+          </div>
+        </div>
+        <div class="row small">
+          <button class="btn hold" data-key-slot="padSelect">Select</button>
+          <button class="btn hold" data-key-slot="padStart">Start</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="bar">
+      <button class="bar-btn" data-act="back" aria-label="Back">←</button>
+      <button class="bar-btn" data-act="forward" aria-label="Forward">→</button>
+      <button class="bar-btn" data-act="reload" aria-label="Reload">⟳</button>
+      <button class="bar-btn" data-act="prevTab" aria-label="Previous tab">⇤</button>
+      <button class="bar-btn" data-act="nextTab" aria-label="Next tab">⇥</button>
+      <button class="bar-btn" data-act="fullscreen" aria-label="Fullscreen">⛶</button>
+      <button id="kbBtn" class="bar-btn" aria-label="Keyboard">⌨</button>
+    </footer>
+  </section>
+
+  <!-- Keyboard sheet -->
+  <div id="kbSheet" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><b>Type into the page</b><button class="icon-btn" data-close>✕</button></div>
+      <form id="kbForm" class="kb-form">
+        <input id="kbInput" autocomplete="off" placeholder="Text to send…" />
+        <button class="btn primary" type="submit">Send</button>
+      </form>
+      <div class="row wrap">
+        <button class="btn tap" data-tap="Backspace">⌫</button>
+        <button class="btn tap" data-tap="Enter">Enter</button>
+        <button class="btn tap" data-tap="Tab">Tab</button>
+        <button class="btn tap" data-tap="Escape">Esc</button>
+        <button class="btn tap" data-tap="Space">Space</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings sheet -->
+  <div id="setSheet" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><b>Settings</b><button class="icon-btn" data-close>✕</button></div>
+      <label class="field">Gyro sensitivity <output id="sensOut"></output>
+        <input id="sens" type="range" min="10" max="150" step="5" />
+      </label>
+      <label class="field">Touchpad speed <output id="padSensOut"></output>
+        <input id="padSens" type="range" min="0.5" max="4" step="0.25" />
+      </label>
+      <label class="field">Tilt threshold <output id="tiltThrOut"></output>
+        <input id="tiltThr" type="range" min="6" max="35" step="1" />
+      </label>
+      <label class="field">Tilt keys
+        <select id="tiltPreset">
+          <option value="arrows">Arrow keys</option>
+          <option value="wasd">WASD</option>
+        </select>
+      </label>
+      <label class="check"><input id="tiltFB" type="checkbox" /> Tilt forward/back sends Up/Down</label>
+      <label class="check"><input id="tiltInvert" type="checkbox" /> Invert forward/back</label>
+      <h3>Button keys</h3>
+      <div id="keySlots" class="slots"></div>
+      <button id="resetBtn" class="btn">Reset to defaults</button>
+      <button id="disconnectBtn" class="btn danger">Disconnect</button>
+    </div>
+  </div>
+
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

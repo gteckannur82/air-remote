@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Air Remote</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <img src="icons/48.png" width="28" height="28" alt="" />
+    <h1>Air Remote</h1>
+    <span id="pill" class="pill">Off</span>
+  </header>
+
+  <section id="idle">
+    <p class="lead">Use your phone as a gyro air mouse, tilt controller or gamepad for this browser.</p>
+    <button id="startBtn" class="btn primary">Start remote</button>
+  </section>
+
+  <section id="active" hidden>
+    <div id="qr" class="qr" aria-label="QR code for the phone link"></div>
+    <div class="code-row">
+      <span class="code-label">Room</span>
+      <span id="code" class="code">------</span>
+    </div>
+    <p id="msg" class="msg">Scan with your phone camera.</p>
+    <div class="row">
+      <button id="copyBtn" class="btn">Copy link</button>
+      <button id="stopBtn" class="btn danger">Stop</button>
+    </div>
+    <p id="modeNote" class="note" hidden></p>
+  </section>
+
+  <p id="err" class="err" hidden></p>
+
+  <details>
+    <summary>Server settings</summary>
+    <label>Relay URL (Render)<input id="relayUrl" spellcheck="false" placeholder="https://…onrender.com" /></label>
+    <label>Phone page URL (Vercel)<input id="remoteUrl" spellcheck="false" placeholder="https://…vercel.app" /></label>
+    <div class="row">
+      <button id="saveCfg" class="btn">Save</button>
+      <button id="resetCfg" class="btn">Use defaults</button>
+    </div>
+  </details>
+
+  <script src="config.js"></script>
+  <script src="lib/qrcode.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
