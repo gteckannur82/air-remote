@@ -197,3 +197,9 @@ h3 { margin: 6px 0 0; font-size: 14px; color: var(--muted); text-transform: uppe
   .bar-btn { height: 38px; }
   .dpad, .face { width: min(34vh, 190px); }
 }
+
+/* connection path + latency pill */
+.link { flex: none; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.link:empty { display: none; }
+.link.direct { color: var(--ok); background: rgba(63,208,122,.12); }
+.link.relay { color: var(--warn); background: rgba(242,184,75,.12); }

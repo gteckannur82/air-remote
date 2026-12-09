@@ -13,7 +13,7 @@ function render(s) {
   $('active').hidden = !active;
 
   const pill = $('pill');
-  const labels = { idle: ['Off', ''], waking: ['Waking server…', 'warn'], waiting: ['Waiting for phone', 'warn'], connected: [s.phone ? 'Phone connected' : 'Waiting for phone', s.phone ? 'ok' : 'warn'], error: ['Error', 'bad'] };
+  const labels = { idle: ['Off', ''], connecting: ['Connecting…', 'warn'], waiting: ['Waiting for phone', 'warn'], connected: [s.phone ? 'Phone connected' : 'Waiting for phone', s.phone ? 'ok' : 'warn'], error: ['Error', 'bad'] };
   const [text, cls] = labels[s.phase] || ['', ''];
   pill.textContent = text;
   pill.className = 'pill ' + cls;
@@ -30,11 +30,11 @@ function render(s) {
     qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
     qr.dataset.link = s.link;
   }
-  qr.classList.toggle('dim', !s.link || s.phase === 'waking');
+  qr.classList.toggle('dim', !s.link || s.phase === 'connecting');
 
   const msg = $('msg');
-  if (s.phase === 'waking') { msg.textContent = 'Waking up the relay (free servers sleep; up to ~50 s)…'; msg.className = 'msg'; }
-  else if (s.phone) { msg.textContent = '✓ Phone connected' + (s.tabTitle ? ' — controlling: ' + s.tabTitle : ''); msg.className = 'msg ok'; }
+  if (s.phase === 'connecting') { msg.textContent = 'Connecting to the relay…'; msg.className = 'msg'; }
+  else if (s.phone) { msg.textContent = (s.net === 'direct' ? '⚡ Phone connected directly' : '☁ Phone connected via relay') + (s.tabTitle ? ' — controlling: ' + s.tabTitle : ''); msg.className = 'msg ok'; }
   else { msg.textContent = 'Scan with your phone camera, or open the link and type the code.'; msg.className = 'msg'; }
 
   const note = $('modeNote');
@@ -48,7 +48,7 @@ function render(s) {
 
 $('startBtn').addEventListener('click', async () => {
   $('startBtn').disabled = true;
-  render({ ...(current || {}), phase: 'waking', error: null });
+  render({ ...(current || {}), phase: 'connecting', error: null });
   render(await send('start'));
   $('startBtn').disabled = false;
 });

@@ -1,6 +1,6 @@
-// Where the Socket.IO relay runs. Updated after the Render deploy.
+// Where the relay runs (Cloudflare Worker). Local dev pages use wrangler dev on port 8787.
 window.AIR_REMOTE_CONFIG = {
-  RELAY_URL: (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || /^192\.168\./.test(location.hostname))
-    ? location.protocol + '//' + location.hostname + ':3000'
-    : 'https://air-remote-relay.onrender.com',
+  RELAY_URL: (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || /^192\.168\.|^10\./.test(location.hostname))
+    ? location.protocol + '//' + location.hostname + ':8787'
+    : 'https://air-remote-relay.REPLACE_ME.workers.dev',
 };

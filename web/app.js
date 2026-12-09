@@ -1,13 +1,19 @@
 /* Air Remote phone controller.
- * Sends input over Socket.IO to the relay, which forwards it to the Chrome extension.
- * Messages (all {t:...}):
+ *
+ * Two paths to the Chrome extension, fastest first:
+ *   1. Direct WebRTC data channels (peer-to-peer over your Wi-Fi): "fast" is unordered and
+ *      unreliable (pointer moves, scroll), "ctl" is reliable (keys, clicks, text, actions).
+ *   2. The Cloudflare relay WebSocket, which also pairs the devices and carries WebRTC signaling.
+ * Input messages (all {t:...}):
  *   move {dx,dy} · scroll {dx,dy} · click {b:'left'|'right', s:'down'|'up'}
- *   key {k:<KeyboardEvent.code>, s:'down'|'up'} · press {k} · text {v} · act {a}
+ *   key {k:<KeyboardEvent.code>, s:'down'|'up'} · press {k} · text {v} · act {a} · ping {ts}
  */
 (() => {
   'use strict';
 
-  const RELAY_URL = (window.AIR_REMOTE_CONFIG && window.AIR_REMOTE_CONFIG.RELAY_URL) || location.origin;
+  const CFG = window.AIR_REMOTE_CONFIG || {};
+  const RELAY_WS = String(CFG.RELAY_URL || location.origin).replace(/\/$/, '').replace(/^http/, 'ws');
+  const ICE_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 
@@ -41,80 +47,180 @@
   }
   function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (_) { /* ignore */ } }
 
-  // ---------------------------------------------------------------- socket
-  let socket = null;
+  // ---------------------------------------------------------------- connection
+  let ws = null;
   let room = null;
-  let joined = false;
+  let joined = false;        // relay accepted us into the room
+  let hostHere = false;      // extension is in the room
+  let userClosed = false;
+  let backoff = 500;
+  let reconnectTimer = null;
+  let keepaliveTimer = null;
+  let pingTimer = null;
+  let pc = null, dcFast = null, dcCtl = null, pendingIce = [];
+  let rtt = null;
 
-  function send(msg, volatile) {
-    if (!socket || !joined) return;
-    (volatile ? socket.volatile : socket).emit('in', msg);
+  const clientId = (() => {
+    try {
+      let id = sessionStorage.getItem('airremote.id');
+      if (!id) { id = 'p' + Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('airremote.id', id); }
+      return id;
+    } catch (_) { return 'p' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
+  })();
+
+  const directOpen = () => !!(dcCtl && dcCtl.readyState === 'open');
+  const relayOpen = () => !!(ws && ws.readyState === WebSocket.OPEN && joined && hostHere);
+  const canSend = () => directOpen() || relayOpen();
+
+  function wsSend(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  }
+
+  /** Send one input message over the fastest open path. `lossy` = OK to drop (pointer moves). */
+  function send(msg, lossy) {
+    if (!lossy && msg.t !== 'ping') flushPointer(); // keep pending movement ahead of clicks/keys
+    if (lossy && dcFast && dcFast.readyState === 'open') { dcFast.send(JSON.stringify(msg)); return; }
+    if (directOpen()) { dcCtl.send(JSON.stringify(msg)); return; }
+    if (relayOpen()) wsSend(msg.t === 'ping' ? { type: 'ping', ts: msg.ts } : { type: 'in', m: msg });
   }
 
   const dot = $('#dot');
   const tabTitle = $('#tabTitle');
+  const linkEl = $('#link');
+  let statusText = '';
   function setStatus(kind, text) {
     dot.className = 'dot' + (kind === 'ok' ? ' ok' : kind === 'bad' ? ' bad' : '');
-    tabTitle.textContent = text;
+    tabTitle.textContent = statusText = text;
+  }
+  function renderLink() {
+    if (!canSend()) { linkEl.textContent = ''; linkEl.className = 'link'; return; }
+    const direct = directOpen();
+    linkEl.textContent = (direct ? '⚡ Direct' : '☁ Relay') + (rtt != null ? ` · ${rtt} ms` : '');
+    linkEl.className = 'link ' + (direct ? 'direct' : 'relay');
+    linkEl.title = direct ? 'Peer-to-peer link over your network' : 'Going through the Cloudflare relay';
   }
 
   function connect(code) {
     room = code;
+    userClosed = false;
     showScreen('ctrl');
-    setStatus('warn', 'Connecting to server…');
-    const slowTimer = setTimeout(() => { if (!joined) setStatus('warn', 'Waking up the server (can take ~50 s)…'); }, 3500);
-
-    socket = io(RELAY_URL, { transports: ['websocket', 'polling'], reconnection: true, reconnectionDelay: 500, reconnectionDelayMax: 3000, timeout: 60000 });
-    socket.on('connect', () => {
-      socket.emit('remote:join', { room }, (res) => {
-        clearTimeout(slowTimer);
-        if (res && res.ok) {
-          joined = true;
-          setStatus('ok', 'Connected');
-          buzz(20);
-        } else {
-          joined = false;
-          disconnect();
-          startError((res && res.error) || 'Could not join the room.');
-        }
-      });
-    });
-    socket.on('host:status', (st) => {
-      if (st && st.title) setStatus('ok', st.title + (st.fallback ? ' (limited)' : ''));
-      else if (st && st.message) setStatus(st.level === 'bad' ? 'bad' : 'ok', st.message);
-    });
-    socket.on('peer:left', (p) => {
-      if (p && p.who === 'host') { joined = false; releaseAll(); setStatus('bad', 'Extension disconnected — waiting for it…'); rejoinLoop(); }
-    });
-    socket.on('disconnect', () => { joined = false; releaseAll(); setStatus('warn', 'Reconnecting…'); });
-    socket.on('connect_error', () => { if (!joined) setStatus('warn', 'Waking up the server (can take ~50 s)…'); });
+    setStatus('warn', 'Connecting…');
+    openSocket();
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => { if (canSend()) send({ t: 'ping', ts: Math.round(performance.now()) }); else { rtt = null; renderLink(); } }, 2000);
   }
 
-  // The extension's service worker can restart and re-create the same room; keep trying to rejoin for 2 minutes.
-  let rejoinTimer = null;
-  function rejoinLoop() {
-    clearInterval(rejoinTimer);
-    const until = Date.now() + 120000;
-    rejoinTimer = setInterval(() => {
-      if (!socket || joined || Date.now() > until) {
-        clearInterval(rejoinTimer);
-        if (!joined && socket) setStatus('bad', 'The extension stopped the remote.');
-        return;
-      }
-      if (!socket.connected) return;
-      socket.emit('remote:join', { room }, (res) => {
-        if (res && res.ok && !joined) { joined = true; setStatus('ok', 'Connected'); buzz(20); }
-      });
-    }, 2000);
+  function openSocket() {
+    clearTimeout(reconnectTimer);
+    const url = `${RELAY_WS}/ws?room=${encodeURIComponent(room)}&role=remote&id=${encodeURIComponent(clientId)}`;
+    const sock = new WebSocket(url);
+    ws = sock;
+    const slow = setTimeout(() => { if (!joined && ws === sock) setStatus('warn', 'Still connecting… check your internet'); }, 5000);
+
+    sock.onmessage = (e) => {
+      if (ws !== sock || e.data === '__pong') return;
+      let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+      onMessage(m);
+    };
+    sock.onopen = () => {
+      backoff = 500;
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = setInterval(() => { if (sock.readyState === WebSocket.OPEN) sock.send('__ping'); }, 10000);
+    };
+    sock.onclose = () => {
+      clearTimeout(slow);
+      if (ws !== sock) return;
+      joined = false;
+      clearInterval(keepaliveTimer);
+      if (userClosed) return;
+      if (!directOpen()) { releaseAll(); setStatus('warn', 'Reconnecting…'); }
+      renderLink();
+      reconnectTimer = setTimeout(openSocket, backoff);
+      backoff = Math.min(backoff * 2, 5000);
+    };
+  }
+
+  // Messages from the relay or (for host:status / pong) from the direct channel.
+  function onMessage(m) {
+    switch (m.type) {
+      case 'hello':
+        joined = true; hostHere = !!m.peer;
+        setStatus('ok', 'Connected'); buzz(20); renderLink();
+        break;
+      case 'error':
+        if (m.code === 'no-room' || m.code === 'room-busy') {
+          userClosed = true;
+          disconnect();
+          startError(m.error || 'Could not join the room.');
+        }
+        break;
+      case 'host:connected':
+        hostHere = true; setStatus('ok', 'Extension reconnected'); renderLink();
+        break;
+      case 'peer:left':
+        if (m.who === 'host') {
+          hostHere = false; closePeer(); releaseAll();
+          setStatus('bad', 'Extension disconnected — waiting for it…'); renderLink();
+        }
+        break;
+      case 'host:status':
+        if (m.title) setStatus('ok', m.title + (m.fallback ? ' (limited)' : ''));
+        break;
+      case 'pong':
+        if (typeof m.ts === 'number') { rtt = Math.max(0, Math.round(performance.now() - m.ts)); renderLink(); }
+        break;
+      case 'signal':
+        onSignal(m.data || {}).catch((err) => console.warn('signal failed', err));
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- WebRTC (the extension makes the offer)
+  async function onSignal(data) {
+    if (data.sdp && data.sdp.type === 'offer') {
+      closePeer();
+      const peer = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      pc = peer;
+      peer.onicecandidate = (e) => { if (e.candidate && pc === peer) wsSend({ type: 'signal', data: { candidate: e.candidate } }); };
+      peer.ondatachannel = (e) => {
+        const ch = e.channel;
+        if (ch.label === 'fast') dcFast = ch;
+        else if (ch.label === 'ctl') {
+          dcCtl = ch;
+          ch.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (_) { return; } onMessage(m); };
+        }
+        ch.onopen = () => { rtt = null; renderLink(); if (ch.label === 'ctl') send({ t: 'ping', ts: Math.round(performance.now()) }); };
+        ch.onclose = () => { if (pc === peer) { renderLink(); if (!relayOpen() && !directOpen()) releaseAll(); } };
+      };
+      peer.onconnectionstatechange = () => { if (pc === peer) renderLink(); };
+      await peer.setRemoteDescription(data.sdp);
+      for (const c of pendingIce.splice(0)) await peer.addIceCandidate(c).catch(() => {});
+      await peer.setLocalDescription(await peer.createAnswer());
+      wsSend({ type: 'signal', data: { sdp: peer.localDescription } });
+    } else if (data.candidate) {
+      if (pc && pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => {});
+      else pendingIce.push(data.candidate);
+    }
+  }
+
+  function closePeer() {
+    const old = pc;
+    pc = null; dcFast = null; dcCtl = null; pendingIce = [];
+    if (old) try { old.close(); } catch (_) { /* ignore */ }
+    renderLink();
   }
 
   function disconnect() {
-    clearInterval(rejoinTimer);
+    userClosed = true;
+    clearTimeout(reconnectTimer);
+    clearInterval(keepaliveTimer);
+    clearInterval(pingTimer);
     releaseAll();
-    if (socket) { socket.removeAllListeners(); socket.disconnect(); socket = null; }
-    joined = false;
+    closePeer();
+    if (ws) { const s = ws; ws = null; try { s.close(); } catch (_) { /* ignore */ } }
+    joined = false; hostHere = false;
+    renderLink();
   }
-
   // ---------------------------------------------------------------- screens
   function showScreen(id) {
     $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
@@ -139,7 +245,7 @@
     const motionOk = await requestMotion();
     // Keep going without sensors: the touchpad and buttons still work.
     setTimeout(() => {
-      if (!motionSeen && joined) setStatus('ok', motionOk ? 'No gyro detected — touchpad & buttons still work' : 'Motion access denied — touchpad & buttons still work');
+      if (!motionSeen && canSend()) setStatus('ok', motionOk ? 'No gyro detected — touchpad & buttons still work' : 'Motion access denied — touchpad & buttons still work');
     }, 4000);
     wakeLock();
     connect(code);
@@ -166,7 +272,7 @@
     try { if ('wakeLock' in navigator) { lock = await navigator.wakeLock.request('screen'); } } catch (_) { /* not allowed */ }
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { if (socket) wakeLock(); }
+    if (document.visibilityState === 'visible') { if (ws) wakeLock(); }
     else releaseAll();
   });
 
@@ -230,7 +336,7 @@
     lastMotionT = now;
     const r = e.rotationRate;
     if (r && r.alpha != null) motionSeen = true;
-    if (mode !== 'mouse' || !airOn || clutch || !joined || !dt) return;
+    if (mode !== 'mouse' || !airOn || clutch || !canSend() || !dt) return;
     if (!r || r.alpha == null) return;
 
     // Rotation rates (deg/s) about device axes: z (alpha), x (beta), y (gamma).
@@ -252,10 +358,12 @@
     const gain = S.sens * (1 + speed / 250) * dt;
     acc.x += -yaw * gain;
     acc.y += -pitch * gain;
+    flushPointer();
   });
 
-  // Flush accumulated pointer movement ~60 times a second.
-  setInterval(() => {
+  // Send accumulated pointer movement right away (called from the sensor/touch handlers),
+  // with a timer as a backstop for leftovers.
+  function flushPointer() {
     const dx = Math.round(acc.x), dy = Math.round(acc.y);
     if (dx || dy) {
       acc.x -= dx; acc.y -= dy;
@@ -266,7 +374,8 @@
       scrollAcc.x -= sx; scrollAcc.y -= sy;
       send({ t: 'scroll', dx: sx, dy: sy }, true);
     }
-  }, 16);
+  }
+  setInterval(flushPointer, 16);
 
   const airToggle = $('#airToggle');
   airToggle.addEventListener('click', () => {
@@ -312,6 +421,7 @@
     } else {
       acc.x += dx * S.padSens;
       acc.y += dy * S.padSens;
+      flushPointer();
     }
   });
   const padUp = (e) => {
@@ -403,7 +513,7 @@
     const view = tiltBall.parentElement;
     tiltBall.style.transform = `translate(${bx * view.clientWidth * 0.4}px, ${by * view.clientHeight * 0.4}px)`;
 
-    if (!tiltOn || !joined) return;
+    if (!tiltOn || !canSend()) return;
     const on = S.tiltThr, off = S.tiltThr * 0.65;
     const keys = tiltKeys();
     const want = {

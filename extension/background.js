@@ -1,26 +1,30 @@
 /* Air Remote service worker.
- * Holds the Socket.IO connection to the relay and turns phone input into real input in the
- * active tab via the Chrome DevTools Protocol (chrome.debugger), so pages get trusted events.
- * Falls back to synthetic DOM events (content.js) when the debugger can't be used.
+ * The network (relay WebSocket + direct WebRTC link) lives in offscreen.js, because service
+ * workers can't use WebRTC. This worker receives phone input from it over a port and turns it
+ * into real input in the active tab via the Chrome DevTools Protocol (chrome.debugger), so pages
+ * get trusted events. Falls back to synthetic DOM events (content.js) when the debugger can't be used.
  */
-importScripts('config.js', 'lib/socket.io.min.js', 'keymap.js');
+importScripts('config.js', 'keymap.js');
 
 const { keyInfo, MOD_BITS } = self.AirKeys;
 
 // ------------------------------------------------------------------ state
 const state = {
-  phase: 'idle',        // idle | waking | waiting | connected | error
+  phase: 'idle',        // idle | connecting | waiting | connected | error
   room: null,
   error: null,
   phone: false,
+  net: 'none',          // none | relay | direct
   tabTitle: '',
   inputMode: 'debugger' // debugger | fallback | blocked
 };
-let socket = null;
 let relayUrl = null;
 let remoteUrl = null;
+let netPort = null;
+let portWaiters = [];
 
 let currentTabId = null;
+let currentTab = null;             // cached {id, url} so input handling never waits on chrome.tabs.get
 let attachedTabId = null;
 let debuggerRefused = false;       // user pressed "Cancel" on Chrome's debugging bar
 const fallbackTabs = new Set();    // tabs where attach failed
@@ -51,7 +55,7 @@ function publicState() {
 
 function broadcast() {
   chrome.runtime.sendMessage({ type: 'state', state: publicState() }).catch(() => {});
-  const badge = state.phase === 'connected' ? (state.phone ? 'ON' : '…') : state.phase === 'waiting' ? '…' : '';
+  const badge = state.phone ? 'ON' : state.phase === 'waiting' || state.phase === 'connecting' ? '…' : '';
   chrome.action.setBadgeText({ text: badge }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ color: state.phone ? '#1f9d55' : '#6b7280' }).catch(() => {});
 }
@@ -61,65 +65,112 @@ function setState(patch) {
   broadcast();
 }
 
+function randomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const b = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(b, (x) => chars[x % chars.length]).join('');
+}
+function randomId() {
+  return 'h' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// ------------------------------------------------------------------ offscreen network document
+async function ensureOffscreen() {
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+  if (contexts.length) return;
+  try {
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['WEB_RTC'],
+      justification: 'Keeps the phone connection (relay WebSocket and peer-to-peer WebRTC data channel) open.',
+    });
+  } catch (e) {
+    if (!/single offscreen|already/i.test(String(e && e.message))) throw e;
+  }
+}
+
+function waitForPort() {
+  if (netPort) return Promise.resolve(netPort);
+  return new Promise((res) => portWaiters.push(res));
+}
+
+function netSend(msg) {
+  if (netPort) try { netPort.postMessage(msg); } catch (_) { /* reconnecting */ }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'net') return;
+  netPort = port;
+  port.onMessage.addListener(onNet);
+  port.onDisconnect.addListener(() => { if (netPort === port) netPort = null; });
+  portWaiters.splice(0).forEach((r) => r(port));
+});
+
+async function onNet(msg) {
+  switch (msg && msg.ev) {
+    case 'in':
+      handleInput(msg.m).catch((e) => console.warn('input failed', e));
+      break;
+    case 'state': {
+      const s = msg.state;
+      if (state.phase === 'idle') return;
+      if (!s.room) {
+        // Offscreen document was (re)created without a room: hand it the current session.
+        const sess = await chrome.storage.session.get(['active']);
+        if (sess.active) startNetwork();
+        return;
+      }
+      const wasPhone = state.phone;
+      const phase = s.phone ? 'connected' : s.joined ? 'waiting' : 'connecting';
+      setState({ phase, room: s.room, phone: !!s.phone, net: s.link, error: s.error || null });
+      if (s.phone && !wasPhone) onPhoneConnected();
+      else if (!s.phone && wasPhone) onPhoneLeft();
+      break;
+    }
+    case 'room-taken': {
+      const room = randomCode();
+      await chrome.storage.session.set({ room });
+      startNetwork();
+      break;
+    }
+  }
+}
+
+async function onPhoneConnected() {
+  await refreshCurrentTab();
+  await attachTo(currentTabId);
+  sendStatus();
+  showCursor();
+}
+
+async function onPhoneLeft() {
+  releaseEverything();
+  hideCursor();
+  await detach();
+}
+
 // ------------------------------------------------------------------ lifecycle
+async function startNetwork() {
+  const s = await chrome.storage.session.get(['room', 'hostId']);
+  const room = s.room || randomCode();
+  const hostId = s.hostId || randomId();
+  await chrome.storage.session.set({ room, hostId });
+  await ensureOffscreen();
+  await waitForPort();
+  netSend({ cmd: 'start', relayUrl, room, hostId });
+  return room;
+}
+
 async function start() {
-  if (socket && socket.connected && state.room) return publicState();
   const cfg = await getConfig();
   relayUrl = cfg.relayUrl;
   remoteUrl = cfg.remoteUrl;
-  const saved = await chrome.storage.session.get(['room']);
   await chrome.storage.session.set({ active: true });
   chrome.alarms.create('keepalive', { periodInMinutes: 0.5 });
-  setState({ phase: 'waking', error: null });
-
-  // Free Render instances sleep; poke /health so the user sees "waking" rather than a silent wait.
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 75000);
-    await fetch(relayUrl + '/health', { signal: ctrl.signal, cache: 'no-store' });
-    clearTimeout(timer);
-  } catch (e) {
-    setState({ phase: 'error', error: `Can't reach the relay at ${relayUrl}. Check "Server settings".` });
-    return publicState();
-  }
-
-  openSocket(saved.room || null);
+  if (state.phase === 'idle' || state.phase === 'error') setState({ phase: 'connecting', error: null });
+  const room = await startNetwork();
+  if (!state.room) setState({ room });
   return publicState();
-}
-
-function openSocket(preferredRoom) {
-  if (socket) { socket.removeAllListeners(); socket.disconnect(); }
-  socket = io(relayUrl, { transports: ['websocket'], reconnection: true, reconnectionDelay: 500, reconnectionDelayMax: 4000 });
-
-  socket.on('connect', () => {
-    socket.emit('host:create', { room: state.room || preferredRoom }, async (res) => {
-      if (!res || !res.ok) { setState({ phase: 'error', error: 'The relay refused to create a room.' }); return; }
-      await chrome.storage.session.set({ room: res.room });
-      setState({ phase: 'waiting', room: res.room, error: null, phone: false });
-    });
-  });
-  socket.on('remote:connected', async () => {
-    setState({ phase: 'connected', phone: true });
-    await refreshCurrentTab();
-    await attachTo(currentTabId);
-    sendStatus();
-    showCursor();
-  });
-  socket.on('peer:left', async (p) => {
-    if (p && p.who === 'remote') {
-      releaseEverything();
-      setState({ phase: 'waiting', phone: false });
-      hideCursor();
-      await detach();
-    }
-  });
-  socket.on('in', (msg) => { handleInput(msg).catch((e) => console.warn('input failed', e)); });
-  socket.on('disconnect', () => {
-    if (state.phase !== 'idle') setState({ phase: 'waking', phone: false });
-  });
-  socket.on('connect_error', () => {
-    if (state.phase !== 'idle' && state.phase !== 'waking') setState({ phase: 'waking', phone: false });
-  });
 }
 
 async function stop() {
@@ -127,9 +178,11 @@ async function stop() {
   chrome.alarms.clear('keepalive');
   releaseEverything();
   hideCursor();
-  if (socket) { socket.emit('host:close'); socket.removeAllListeners(); socket.disconnect(); socket = null; }
+  netSend({ cmd: 'stop' });
+  try { await chrome.offscreen.closeDocument(); } catch (_) { /* none open */ }
+  netPort = null;
   await detach();
-  setState({ phase: 'idle', room: null, phone: false, error: null });
+  setState({ phase: 'idle', room: null, phone: false, net: 'none', error: null });
   return publicState();
 }
 
@@ -143,7 +196,8 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== 'keepalive') return;
   const s = await chrome.storage.session.get(['active']);
   if (!s.active) { chrome.alarms.clear('keepalive'); return; }
-  if (!socket) start();
+  await ensureOffscreen();
+  netSend({ cmd: 'state' });
 });
 
 // ------------------------------------------------------------------ popup messaging
@@ -198,6 +252,7 @@ chrome.windows.onFocusChanged.addListener(async (winId) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.url && currentTab && currentTab.id === tabId) currentTab.url = info.url;
   if (tabId !== currentTabId || !state.phone) return;
   if (info.status === 'complete' || info.title) {
     viewports.delete(tabId);
@@ -213,18 +268,21 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 async function sendStatus() {
-  if (!socket || !currentTabId) return;
+  if (!currentTabId) return;
   try {
     const tab = await chrome.tabs.get(currentTabId);
+    currentTab = { id: tab.id, url: tab.url || tab.pendingUrl || '' };
     const mode = inputModeFor(tab);
     state.inputMode = mode;
     state.tabTitle = tab.title || tab.url || '';
     broadcast();
-    socket.emit('host:status', {
+    if (!state.phone) return;
+    netSend({ cmd: 'send', obj: {
+      type: 'host:status',
       title: mode === 'blocked' ? 'Chrome page — only the bottom buttons work here' : (tab.title || tab.url || 'Untitled tab'),
       url: tab.url || '',
       fallback: mode === 'fallback',
-    });
+    } });
   } catch (_) { /* tab gone */ }
 }
 
@@ -316,8 +374,10 @@ async function handleInput(msg) {
 
   const tabId = currentTabId;
   if (tabId == null) return;
-  let tab;
-  try { tab = await chrome.tabs.get(tabId); } catch (_) { return; }
+  let tab = currentTab && currentTab.id === tabId ? currentTab : null;
+  if (!tab) {
+    try { const t = await chrome.tabs.get(tabId); tab = currentTab = { id: t.id, url: t.url || t.pendingUrl || '' }; } catch (_) { return; }
+  }
   const mode = inputModeFor(tab);
   if (mode === 'blocked') return;
   if (mode === 'fallback' && !debuggerRefused && !fallbackTabs.has(tabId)) {

@@ -5,12 +5,11 @@
   "description": "Use your phone's gyro as an air remote for Chrome",
   "scripts": {
     "vendor": "node scripts/vendor.js",
-    "server": "node server/index.js",
-    "serve:web": "npx --yes http-server web -p 8080 -c-1",
-    "serve:test": "npx --yes http-server test -p 8090 -c-1"
+    "dev:relay": "cd relay-cf && npx wrangler dev --port 8787",
+    "deploy:relay": "cd relay-cf && npx wrangler deploy",
+    "serve:web": "npx --yes http-server web -p 8080 -c-1"
   },
   "devDependencies": {
-    "qrcode-generator": "^1.4.4",
-    "socket.io-client": "^4.8.1"
+    "qrcode-generator": "^1.4.4"
   }
 }
