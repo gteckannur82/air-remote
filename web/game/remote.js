@@ -170,6 +170,8 @@ export function createRemoteHost({ relayUrl, title = document.title, onInput, on
 
   return {
     get state() { return state(); },
+    /** Send a message to the phone over the fastest open path. */
+    send: sendToPhone,
     /** Start hosting. Reuses this tab's room after a reload so a connected phone reconnects by itself. */
     start() {
       if (active) { emit(); return; }

@@ -66,7 +66,7 @@ ui.best.textContent = best.toLocaleString();
 const keys = new Set();        // keyboard (and the extension, which sends real key events)
 const remoteKeys = new Set();  // phone connected directly to this page
 const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ']);
-const input = { mouseX: 0.5, lastMouse: -1e9, lastSteerKey: -1e9, mouseNitro: false, remoteNitro: false, remoteX: innerWidth / 2 };
+const input = { padSteer: 0, padSteerAt: -1e9, wheel: false, mouseX: 0.5, lastMouse: -1e9, lastSteerKey: -1e9, mouseNitro: false, remoteNitro: false, remoteX: innerWidth / 2 };
 
 function keyDown(code, set) {
   if (set.has(code)) return;
@@ -109,11 +109,31 @@ const params = new URLSearchParams(location.search);
 const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const RELAY_URL = params.get('relay') || cfg.RELAY_URL || 'https://air-remote-relay.gteckannur82.workers.dev';
 const PHONE_URL = (params.get('phone') || (isLocal ? 'https://air-remote-gamma.vercel.app' : location.origin)).replace(/\/$/, '') + '/';
+const WHEEL_URL = PHONE_URL + 'game/pad/';
+const WHEEL_EXTRA = params.get('relay') ? '&relay=' + encodeURIComponent(params.get('relay')) : '';
+const PEDAL_KEYS = { g: 'ArrowUp', b: 'ArrowDown', n: 'Space' };
 const remoteCursor = $('remoteCursor');
 
 function onRemoteInput(m) {
   const now = performance.now();
   switch (m.t) {
+    case 'hello':
+      input.wheel = m.kind === 'wheel';
+      sendHud(true);
+      break;
+    case 'steer':
+      input.wheel = true;
+      input.padSteer = Math.max(-1, Math.min(1, Number(m.v) || 0));
+      input.padSteerAt = now;
+      break;
+    case 'pedal':
+      input.wheel = true;
+      for (const [k, code] of Object.entries(PEDAL_KEYS)) { if (m[k]) remoteKeys.add(code); else remoteKeys.delete(code); }
+      break;
+    case 'cmd':
+      if (m.c === 'pause') { if (state.mode === 'play') togglePause(); }
+      else if (m.c === 'start') { if (connectOpen()) closeConnect(); onConfirm(); }
+      break;
     case 'key':
       if (typeof m.k !== 'string') return;
       if (m.s === 'down') keyDown(m.k, remoteKeys); else remoteKeys.delete(m.k);
@@ -140,7 +160,22 @@ function onRemoteInput(m) {
       break;
   }
 }
-function releaseRemote() { remoteKeys.clear(); input.remoteNitro = false; remoteCursor.classList.remove('on'); }
+function releaseRemote() { remoteKeys.clear(); input.remoteNitro = false; input.padSteerAt = -1e9; input.wheel = false; remoteCursor.classList.remove('on'); }
+
+// Live game info for the wheel controller: often over the direct link, rarely through the relay.
+let hudSentAt = 0, hudMode = '';
+function sendHud(force) {
+  if (!phoneLinked()) return;
+  const now = performance.now();
+  const gap = phoneHost.state.link === 'direct' ? 100 : 500;
+  if (!force && state.mode === hudMode && now - hudSentAt < gap) return;
+  hudSentAt = now; hudMode = state.mode;
+  phoneHost.send({ type: 'host:status', title: 'Air Highway', hud: {
+    m: state.mode, s: Math.round(state.speed * 3.6), sc: Math.floor(state.score), n: Math.round(state.nitro * 100) / 100,
+    x2: state.mode === 'play' && state.z < 0 && state.speed > 20, b: best, d: Math.floor(state.distance), nm: state.nearMisses, nb: !!state.newBest,
+  } });
+}
+function phoneEvent(ev, extra) { if (phoneLinked()) phoneHost.send({ type: 'host:status', ev, ...extra }); }
 
 const phoneHost = createRemoteHost({
   relayUrl: RELAY_URL,
@@ -161,14 +196,14 @@ function renderPhone(s) {
     : s.error ? '📱 Relay unreachable' : `📱 Waiting for phone · ${s.room || ''}`;
   // connect dialog
   if (s.room) {
-    const url = `${PHONE_URL}?room=${s.room}`;
+    const url = `${WHEEL_URL}?room=${s.room}${WHEEL_EXTRA}`;
     if (ui.qr.dataset.url !== url) {
       ui.qr.dataset.url = url;
       const q = window.qrcode(0, 'M'); q.addData(url); q.make();
       ui.qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
       ui.roomCode.textContent = s.room;
       ui.phoneLink.textContent = PHONE_URL.replace(/^https?:\/\//, '').replace(/\/$/, '');
-      ui.phoneLink.href = url;
+      ui.phoneLink.href = `${PHONE_URL}?room=${s.room}`;
     }
   }
   ui.connectStatus.className = 'connect-status ' + (linked ? 'ok' : s.error ? 'err' : '');
@@ -392,7 +427,7 @@ const state = {
 function resetRun() {
   Object.assign(state, {
     speed: 22, z: LANE_Z, x: 0, steer: 0, nitro: 1, nitroOn: false, score: 0, distance: 0, nearMisses: 0, oncomingTime: 0,
-    shake: 0, crashT: 0, scrapeCd: 0,
+    shake: 0, crashT: 0, scrapeCd: 0, newBest: false,
   });
   state.spawnX = { 1: 70, [-1]: 120 };
   world.player.position.set(0, 0, LANE_Z);
@@ -480,8 +515,12 @@ function update(dt) {
   // --- steering input: keys (ramped) or air mouse (drive toward pointer)
   const left = held('ArrowLeft', 'KeyA'), right = held('ArrowRight', 'KeyD');
   const mouseActive = now - input.lastMouse < 1500 && now - input.lastSteerKey > 400 && !left && !right;
+  const wheelActive = now - input.padSteerAt < 1000 && !left && !right;
   let steerTarget;
-  if (mouseActive) {
+  if (wheelActive) {
+    steerTarget = input.padSteer;
+    state.inputMode = 'wheel';
+  } else if (mouseActive) {
     const targetZ = THREE.MathUtils.clamp((input.mouseX - 0.5) * 2.4 * ROAD_HALF, -ROAD_HALF, ROAD_HALF);
     steerTarget = THREE.MathUtils.clamp((targetZ - state.z) * 0.7, -1, 1);
     state.inputMode = 'mouse';
@@ -489,7 +528,7 @@ function update(dt) {
     steerTarget = (right ? 1 : 0) - (left ? 1 : 0);
     if (left || right) state.inputMode = 'keys';
   }
-  state.steer += (steerTarget - state.steer) * Math.min(1, dt * (mouseActive ? 10 : 7));
+  state.steer += (steerTarget - state.steer) * Math.min(1, dt * (wheelActive ? 14 : mouseActive ? 10 : 7));
 
   // --- speed: cruise by default, ↑ faster, ↓ brake, Space/click nitro
   const cruise = 24 + Math.min(14, state.distance / 450);
@@ -544,6 +583,7 @@ function update(dt) {
         state.score += bonus; state.nearMisses++;
         state.nitro = Math.min(1, state.nitro + 0.12);
         popup(`NEAR MISS +${bonus}`);
+        phoneEvent('nearmiss', { bonus });
         audio.nearMiss();
       }
     }
@@ -558,6 +598,7 @@ function update(dt) {
 }
 
 function crash(car) {
+  phoneEvent('crash');
   state.mode = 'crashed';
   state.crashT = 0;
   state.shake = 0.9;
@@ -598,6 +639,7 @@ function gameOver() {
   state.mode = 'over';
   const score = Math.floor(state.score);
   const isBest = score > best;
+  state.newBest = isBest;
   if (isBest) { best = score; try { localStorage.setItem('airhighway.best', String(best)); } catch (_) { /* ignore */ } }
   ui.best.textContent = best.toLocaleString();
   ui.overScore.textContent = score.toLocaleString();
@@ -638,7 +680,7 @@ function updateHud(dt) {
   ui.nitro.classList.toggle('active', state.nitroOn);
   ui.mult.hidden = !(state.z < 0 && state.speed > 20 && state.mode === 'play');
   if (performance.now() - input.lastMouse > 1500) remoteCursor.classList.remove('on');
-  ui.hint.textContent = state.inputMode === 'mouse' ? 'Steering: pointer (air mouse)' : 'Steering: keys / tilt';
+  ui.hint.textContent = state.inputMode === 'wheel' ? 'Steering: phone wheel' : state.inputMode === 'mouse' ? 'Steering: pointer (air mouse)' : 'Steering: keys / tilt';
 }
 
 function frame(now) {
@@ -654,7 +696,7 @@ function frame(now) {
     world.ground.position.x = state.x; placeTrees(false);
   }
   if (state.mode !== 'play' && state.mode !== 'loading') audio.engine(state.mode === 'start' ? 0 : state.speed, false, false);
-  if (state.mode !== 'loading') { updateCamera(dt); updateHud(dt); }
+  if (state.mode !== 'loading') { updateCamera(dt); updateHud(dt); sendHud(false); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

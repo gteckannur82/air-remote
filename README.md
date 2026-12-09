@@ -40,7 +40,7 @@ The extension sends input through Chrome's debugger API, so pages and games rece
 
 A three.js traffic-weaving racer built from the PolyCar highway scene in Blender (`web/game/assets/highway.glb`, exported from `Untitled.blend`). Play it at https://air-remote-gamma.vercel.app/game/. Two ways to connect the phone:
 
-- **No extension:** press **📱 Connect phone** on the game's start screen and scan the QR code. The game page itself joins the relay as the host and talks to the phone over the same direct WebRTC link (`web/game/remote.js`), so it works in any browser that can run the game, including someone else's computer.
+- **No extension (best):** press **📱 Connect phone** on the game's start screen and scan the QR code. It opens the **Air Highway wheel** (`web/game/pad/`), a controller made for this game: hold the phone sideways and turn it like a steering wheel (analog steering), brake under your left thumb, gas and nitro under your right. It shows your live speed, score and nitro, flashes and vibrates on near misses and crashes, and has Start, Pause and Drive again buttons. If the phone has no motion sensor, drag the wheel instead. The classic Air Remote phone page also works with the same code. The game page itself joins the relay as the host and talks to the phone over the same direct WebRTC link (`web/game/remote.js`), so it works in any browser that can run the game, including someone else's computer.
 - **With the extension:** press **Start remote** in the extension popup on the game tab.
 
 | Phone mode | Controls |
