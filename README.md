@@ -8,8 +8,8 @@ Phone (web page on Vercel) ──socket.io──▶ Relay (Node on Render) ─�
 
 | Part | Folder | Hosted on |
 |---|---|---|
-| Phone controller (HTML/JS) | `web/` | Vercel (static, HTTPS — needed for motion sensors on iOS) |
-| Relay (Node + Express + Socket.IO) | `server/` | Render web service (Vercel can't keep WebSockets open) |
+| Phone controller (HTML/JS) | `web/` | Vercel — https://air-remote-gamma.vercel.app |
+| Relay (Node + Express + Socket.IO) | `server/` | Render — https://air-remote-relay.onrender.com (Vercel can't keep WebSockets open) |
 | Receiver (Chrome MV3 extension) | `extension/` | Loaded unpacked in your Chrome |
 
 ## Use it
@@ -23,7 +23,7 @@ Phone (web page on Vercel) ──socket.io──▶ Relay (Node on Render) ─�
    - **Gamepad** — 8-way D-pad (arrows) + A/B/X/Y + Start/Select. Remap the buttons in ⚙ Settings.
    - Bottom bar: Back, Forward, Reload, previous/next tab, fullscreen, keyboard (type text into the page).
 
-The test page at `/test` on the phone site (e.g. `https://<your-app>.vercel.app/test`) shows every key/click the remote produces. Open it **on your computer** to check the setup.
+The test page at `/test` on the phone site (`https://air-remote-gamma.vercel.app/test`) shows every key/click the remote produces. Open it **on your computer** to check the setup.
 
 ### About the "Air Remote started debugging this browser" bar
 The extension sends input through Chrome's debugger API, so pages and games receive **real (trusted)** keyboard and mouse events. Chrome shows that bar while the phone is connected. It goes away when the phone disconnects or you press Stop. If you click *Cancel* on the bar, the extension switches to a limited mode using simulated events, which some games ignore. Chrome's own pages (`chrome://…`, the Web Store) can't be controlled, but the bottom-bar buttons still work there.
